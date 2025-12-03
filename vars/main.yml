@@ -1,0 +1,9 @@
+#SPDX-License-Identifier: MIT-0
+---
+# vars file for ansible_role_nginx_lego
+
+# Simple mapping to match architecture returned by Ansible with filename suffix in lego releases
+nginx_lego_arch_suffix:
+  x86_64: amd64
+  x86: 386
+  armv6l: armv6

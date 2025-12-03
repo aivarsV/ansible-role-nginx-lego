@@ -1,0 +1,43 @@
+---
+
+- name: Set up site's configuration file
+  ansible.builtin.template:
+    src: nginx_site.conf.j2
+    dest: "{{ nginx_lego_nx_sites_dir }}/{{ nginx_site.name }}"
+  register: _nginx_site_configured
+
+- name: Set fact to track nginx configuration changes
+  ansible.builtin.set_fact:
+    _nginx_config_changed: true
+  when: _nginx_site_configured.changed
+
+- name: Ensure SSL certificate exists
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - req
+      - -x509
+      - -newkey
+      - "rsa:2048"
+      - -keyout
+      - "{{ nginx_lego_certs_dir }}/{{ nginx_site.name }}.key"
+      - -out
+      - "{{ nginx_lego_certs_dir }}/{{ nginx_site.name }}.crt"
+      - -sha256
+      - -days
+      - 10
+      - -nodes
+      - -subj
+      - "/CN={{ nginx_site.name }}"
+    creates: "{{ nginx_lego_certs_dir }}/{{ nginx_site.name }}.crt"
+
+- name: Ensure correct permissions on key file
+  ansible.builtin.file:
+    path: "{{ nginx_lego_certs_dir }}/{{ nginx_site.name }}.key"
+    mode: u=rw
+
+- name: Ensure correct permissions on certificate file
+  ansible.builtin.file:
+    path: "{{ nginx_lego_certs_dir }}/{{ nginx_site.name }}.crt"
+    mode: u=rw
+

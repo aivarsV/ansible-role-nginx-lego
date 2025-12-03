@@ -1,0 +1,8 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Renew SSL certificates using lego
+
+[Service]
+Type=oneshot
+ExecStart={{ nginx_lego_lego_install_path }} --path {{ nginx_lego_lego_root }} --server {{ nginx_lego_acme_server }} --http --http.webroot {{ nginx_lego_acme_challenge_root }} --email {{ nginx_lego_acme_email }} {% for s in nginx_lego_sites %}-d {{ s.name }} {% endfor %}renew
+ExecStartPost=/usr/bin/systemctl restart nginx.service

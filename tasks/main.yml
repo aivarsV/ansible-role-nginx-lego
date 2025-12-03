@@ -1,0 +1,197 @@
+#SPDX-License-Identifier: MIT-0
+---
+# tasks file for ansible_role_nginx_certbot
+
+- name: Ensure nginx package is installed
+  ansible.builtin.apt:
+    name:
+      - nginx
+      - openssl
+    state: latest
+    cache_valid_time: 36000
+
+- name: Ensure nginx configuration directory exists
+  ansible.builtin.file:
+    path: "{{ nginx_lego_nx_config_dir }}"
+    state: directory
+    mode: u=rwx,go=rx
+
+- name: Deploy ACME challenge configuration
+  ansible.builtin.template:
+    src: acme_challenge.conf.j2
+    dest: "{{ nginx_lego_acme_config }}"
+    mode: u=rw,go=r
+  register: _nginx_acme_config
+
+- name: Ensure acme challenge webroot exists
+  ansible.builtin.file:
+    path: "{{ nginx_lego_acme_challenge_root }}"
+    state: directory
+    mode: u=rwx,go=rx
+
+- name: Ensure directory for self signed certificates exist
+  ansible.builtin.file:
+    path: "{{ nginx_lego_selfsigned_dir }}"
+    state: directory
+    mode: u=rwx,go=rx
+
+- name: Ensure self signed SSL certificate exists
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - req
+      - -x509
+      - -newkey
+      - "rsa:2048"
+      - -keyout
+      - "{{ nginx_lego_selfsigned_cert_key }}"
+      - -out
+      - "{{ nginx_lego_selfsigned_cert }}"
+      - -sha256
+      - -days
+      - 10
+      - -nodes
+      - -subj
+      - "/CN=*"
+    creates: "{{ nginx_lego_selfsigned_cert }}"
+
+- name: Check self signed SSL certificate signing key
+  ansible.builtin.stat:
+    path: "{{ nginx_lego_selfsigned_cert_key }}"
+  register: _nx_selfsigned_key
+  failed_when: not _nx_selfsigned_key.stat.exists
+
+- name: Check self signed SSL certificate state
+  ansible.builtin.stat:
+    path: "{{ nginx_lego_selfsigned_cert }}"
+  register: _nx_selfsigned_cert
+  failed_when: not _nx_selfsigned_cert.stat.exists
+
+- name: Ensure distro's default server is disabled
+  ansible.builtin.file:
+    path: "{{ nginx_lego_nx_sites_dir }}/default"
+    state: absent
+  register: _nginx_default_server
+
+- name: Ensure default response is configured
+  ansible.builtin.blockinfile:
+    path: "{{ nginx_lego_nx_config_dir }}/nginx.conf"
+    insertbefore: "include {{ nginx_lego_nx_sites_dir }}"
+    block: "server {\n
+       server_name _;\n
+       listen 80 default_server;\n
+       return {{ nginx_lego_nx_default_response }};\n
+      }\n
+      server {\n
+       listen 443 ssl;\n
+       server_name _;\n
+       ssl_certificate {{ nginx_lego_selfsigned_cert }};\n
+       ssl_certificate_key {{ nginx_lego_selfsigned_cert_key }};\n
+       ssl_dhparam {{ nginx_lego_ssl_dhparams_file }};\n
+       return {{ nginx_lego_nx_default_response }};\n
+      }"
+  register: _nginx_default_resp
+
+- name: Ensure directory for SSL dhparams exist
+  ansible.builtin.file:
+    path: "{{ nginx_lego_ssl_dhparams_file | dirname }}"
+    state: directory
+    mode: u=rwx,go=rx
+
+- name: Ensure SSL dhparams exist
+  ansible.builtin.command:
+    argv:
+      - openssl
+      - dhparam
+      - -out
+      - "{{ nginx_lego_ssl_dhparams_file }}"
+      - 2048
+    creates: "{{ nginx_lego_ssl_dhparams_file }}"
+
+- name: Ensure SSL certificate directory exists
+  ansible.builtin.file:
+    path: "{{ nginx_lego_certs_dir }}"
+    state: directory
+
+- name: Set fact to track nginx configuration changes
+  ansible.builtin.set_fact:
+    _nginx_config_changed: false
+
+- name: Deploy site
+  ansible.builtin.include_tasks:
+    file: site.yml
+  loop: "{{ nginx_lego_sites }}"
+  loop_control:
+    loop_var: nginx_site
+
+- name: Verify nginx configuration
+  ansible.builtin.command:
+    argv:
+      - nginx
+      - -t
+  register: _nginx_conf_ok
+  failed_when: _nginx_conf_ok.rc != 0
+
+- name: Restart nginx service
+  ansible.builtin.service:
+    name: nginx
+    state: restarted
+  when: _nginx_config_changed or _nginx_default_resp.changed or _nginx_default_server.changed or _nginx_acme_config.changed
+
+- name: Chceck current version of lego
+  ansible.builtin.command:
+    argv:
+      - "{{ nginx_lego_lego_install_path }}"
+      - --version
+  register: _lego_version
+  failed_when: false
+
+- name: Set up requested version of lego
+  ansible.builtin.include_tasks:
+    file: setup_lego.yaml
+  when: _lego_version.stdout | regex_search('[0-9]+\.[0-9]+\.[0-9]+') != nginx_lego_lego_version
+
+- name: Get certificates
+  ansible.builtin.command:
+    argv:
+      - "{{ nginx_lego_lego_install_path }}"
+      - --accept-tos
+      - --path
+      - "{{ nginx_lego_lego_root }}"
+      - --email
+      - "{{ nginx_lego_acme_email }}"
+      - --server
+      - "{{ nginx_lego_acme_server }}"
+      - --http
+      - --http.webroot
+      - "{{ nginx_lego_acme_challenge_root }}"
+      - --domains
+      - "{{ item.name }}"
+      - run
+  loop: "{{ nginx_lego_sites }}"
+  register: _lego_get_initial_certificate
+  failed_when: _lego_get_initial_certificate.rc != 0
+
+- name: Ensure nginx is using new certificates
+  ansible.builtin.service:
+    name: nginx
+    state: restarted
+
+- name: Set up certificate renewal service
+  ansible.builtin.template:
+    src: lego.service.j2
+    dest: /etc/systemd/system/lego.service
+  register: lego_renewal_service
+
+- name: Set up certificate renewal timer
+  ansible.builtin.template:
+    src: lego.timer.j2
+    dest: /etc/systemd/system/lego.timer
+  register: lego_renewal_timer
+
+- name: Enable automatic certificate renewal
+  ansible.builtin.systemd_service:
+    name: lego.timer
+    enabled: yes
+    state: started
+    daemon_reload: "{{ lego_renewal_service.changed or lego_renewal_timer.changed }}"

@@ -1,0 +1,42 @@
+---
+# Tasks for setup of specific version of lego
+
+- name: Create drectory for download
+  ansible.builtin.tempfile:
+    state: directory
+  register: _lego_download_dir
+
+- name: Select release file for download
+  ansible.builtin.set_fact:
+    _lego_release: "lego_v{{ nginx_lego_lego_version }}_linux_{{ nginx_lego_arch_suffix[ansible_facts.architecture] }}.tar.gz"
+
+- name: Download and install requested version of lego
+  block:
+    - name: Download lego release
+      ansible.builtin.get_url:
+        checksum: "sha256:{{ nginx_lego_lego_checksums[_lego_release] }}"
+        url: "https://github.com/go-acme/lego/releases/download/v{{ nginx_lego_lego_version }}/{{ _lego_release }}"
+        dest: "{{ _lego_download_dir.path }}/lego.tar.gz"
+
+    - name: Extract lego binary
+      ansible.builtin.unarchive:
+        copy: false
+        include: lego
+        mode: ug=rwx,o=x
+        src: "{{ _lego_download_dir.path }}/lego.tar.gz"
+        dest: "{{ nginx_lego_lego_install_path | dirname }}"
+
+  always:
+    - name: Cleanup downloads directory
+      ansible.builtin.file:
+        path: "{{ _lego_download_dir.path }}"
+        state: absent
+
+- name: Chceck version of newly installed lego
+  ansible.builtin.command:
+    argv:
+      - "{{ nginx_lego_lego_install_path }}"
+      - --version
+  register: _lego_version
+  failed_when: _lego_version.stdout | regex_search('[0-9]+\.[0-9]+\.[0-9]+') != nginx_lego_lego_version
+

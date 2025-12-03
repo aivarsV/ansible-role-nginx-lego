@@ -1,0 +1,48 @@
+# {{ ansible_managed }}
+
+# HTTPS server with SSL encryption
+server {
+  server_name {{ nginx_site.name }} ;
+  # Ensure lego can renew certificates
+  include {{ nginx_lego_acme_config }} ;
+
+  # Other site params
+  {% if 'root' in nginx_site.params %}
+    root {{ nginx_site.params.root }} ;
+  {% endif  %}
+  {% if 'index' in nginx_site.params %}
+    index {{ nginx_site.params.index }} ;
+  {% endif  %}
+  {% if 'error_page' in nginx_site.params %}
+    {% for code, uri in nginx_site.params.error_page.items() %}
+      error_page {{ code }} {{ uri }} ;
+      location = {{ uri }} { internal; }
+    {% endfor %}
+  {% endif  %}
+  {% if 'locations' in nginx_site.params %}
+    {% for l in nginx_site.params.locations %}
+      location {{ l.uri }} { {{ l.location }} ; }
+    {% endfor %}
+  {% endif  %}
+
+
+  listen 443 ssl ;
+  listen [::]:443 ssl ;
+  ssl_certificate {{ nginx_lego_certs_dir }}/{{ nginx_site.name }}.crt ;
+  ssl_certificate_key {{ nginx_lego_certs_dir }}/{{ nginx_site.name }}.key ;
+  ssl_dhparam {{ nginx_lego_ssl_dhparams_file }} ;
+}
+
+# Plain HTTP server
+server {
+  server_name {{ nginx_site.name }} ;
+
+  if ($host = {{ nginx_site.name }}) {
+    return 301 https://$host$request_uri;
+  }
+
+  listen 80 ;
+  listen [::]:80 ;
+
+  return 404 ;
+}

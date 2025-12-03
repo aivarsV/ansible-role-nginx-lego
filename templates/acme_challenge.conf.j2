@@ -1,0 +1,5 @@
+#{{ ansible_managed }}
+
+location ^~ /.well-known/acme-challenge/ {
+    root {{ nginx_lego_acme_challenge_root }};
+}

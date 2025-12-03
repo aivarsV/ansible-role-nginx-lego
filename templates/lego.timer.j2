@@ -1,0 +1,8 @@
+[Unit]
+Description=Periodically renew SSL certificates
+
+[Timer]
+{{ nginx_lego_renew_period }}
+
+[Install]
+WantedBy=default.target
